@@ -1,0 +1,48 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+*.egg-info/
+
+# Local data & genomic extracts (never commit raw files)
+data/
+*.vcf
+*.vcf.gz
+*.tsv
+*.tsv.gz
+*.xml
+*.parquet
+*.db
+*.sqlite3
+
+# dbt (Week 2)
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+
+# Dagster (Week 3)
+.dagster/
+dagster_home/
+
+# Docker & OS
+.DS_Store
+Thumbs.db
+*.log
+
+# Editors
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
