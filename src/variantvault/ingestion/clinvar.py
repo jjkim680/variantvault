@@ -21,28 +21,30 @@ def fetch_variant_ids(genes: list[str], retmax: int = 50) -> list[str]:
     settings = get_settings()
     variant_ids = []
 
+    url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
+
     for gene in genes:
-
-        url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
-
         params = {
             "db": "clinvar",
             "term": f"{gene}[gene]",
             "retmode": "json",
             "retmax": retmax,
             "retstart": 0,
-            "email": settings.ncbi_email
+            "email": settings.ncbi_email,
         }
 
         if settings.ncbi_api_key:
             params["api_key"] = settings.ncbi_api_key
-        
+
         data = _get_json(url, params)
         time.sleep(1.0 / settings.ncbi_rate_limit_per_sec)
 
         esearch = data.get("esearchresult", {})
-        if data.get("error") or esearch.get("ERROR"):
-            raise RuntimeError("esearch result has an ERROR key")
+
+        err = data.get("error") or esearch.get("ERROR")
+        if err:
+            raise RuntimeError(f"NCBI esearch error: {err}")
+
         idlist = esearch.get("idlist", [])
         variant_ids.extend(idlist)
 
@@ -50,11 +52,55 @@ def fetch_variant_ids(genes: list[str], retmax: int = 50) -> list[str]:
 
 
 def fetch_variant_summaries(variant_ids: list[str]) -> dict[str, Any]:
-    # TODO: Return an empty payload dict early if variant_ids is empty.
-    # TODO: Batch variant_ids (e.g., <=200 IDs per request) and query NCBI esummary.fcgi
+    # Return an empty payload dict early if variant_ids is empty.
+    # Batch variant_ids (e.g., <=200 IDs per request) and query NCBI esummary.fcgi
     # (db="clinvar", retmode="json") passing email, optional api_key, and rate-limit sleep.
-    # TODO: Retry transient errors with tenacity and merge/return the raw JSON summary payload.
-    ...
+    # Retry transient errors with tenacity and merge/return the raw JSON summary payload.
+    settings = get_settings()
+
+    if len(variant_ids) == 0:
+        return {}
+
+    batch_size = 200
+
+    url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
+
+    header: dict[str, Any] = {}
+    all_uids: list[str] = []
+    merged_result: dict[str, Any] = {}
+
+    for i in range(0, len(variant_ids), batch_size):
+        batch = variant_ids[i : i + batch_size]
+
+        ids = ",".join(batch)
+
+        params = {"db": "clinvar", "id": ids, "retmode": "json", "email": settings.ncbi_email}
+
+        if settings.ncbi_api_key:
+            params["api_key"] = settings.ncbi_api_key
+
+        data = _get_json(url, params)
+        time.sleep(1.0 / settings.ncbi_rate_limit_per_sec)
+
+        esummary_result = data.get("result", {})
+
+        err = data.get("error") or esummary_result.get("ERROR")
+        if err:
+            raise RuntimeError(f"NCBI esummary error: {err}")
+
+        if not header:
+            header = data.get("header", {})
+
+        uids = esummary_result.get("uids", [])
+        all_uids.extend(uids)
+
+        for uid in uids:
+            if uid in esummary_result:
+                merged_result[uid] = esummary_result[uid]
+
+    merged_result["uids"] = list(dict.fromkey(all_uids))
+
+    return {"header": header, "result": merged_result}
 
 
 def run_clinvar_ingestion(partition_date: date | None = None) -> None:
@@ -68,6 +114,7 @@ def run_clinvar_ingestion(partition_date: date | None = None) -> None:
     #      on exception, call mark_failed(run_id, str(exc)) and re-raise.
     ...
 
+
 @retry(
     retry=retry_if_exception_type(requests.RequestException),
     stop=stop_after_attempt(3),
@@ -78,6 +125,7 @@ def _get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
     response = requests.get(url=url, params=params, timeout=30)
     response.raise_for_status()
     return response.json()
+
 
 if __name__ == "__main__":
     run_clinvar_ingestion()
