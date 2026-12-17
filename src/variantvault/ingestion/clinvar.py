@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from datetime import date
 from typing import Any
@@ -9,7 +10,9 @@ from typing import Any
 import requests
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from variantvault.audit import AuditLogger, compute_sha256
 from variantvault.config import get_settings
+from variantvault.storage import BronzeStorageClient
 
 
 def fetch_variant_ids(genes: list[str], retmax: int = 50) -> list[str]:
@@ -98,21 +101,59 @@ def fetch_variant_summaries(variant_ids: list[str]) -> dict[str, Any]:
             if uid in esummary_result:
                 merged_result[uid] = esummary_result[uid]
 
-    merged_result["uids"] = list(dict.fromkey(all_uids))
+    merged_result["uids"] = list(dict.fromkeys(all_uids))
 
     return {"header": header, "result": merged_result}
 
 
 def run_clinvar_ingestion(partition_date: date | None = None) -> None:
-    # TODO: Default partition_date to date.today() when None and load get_settings().
-    # TODO: Fetch variant IDs (e.g., ["BRCA1", "BRCA2", "TP53"]) and summaries, then
+    # Default partition_date to date.today() when None and load get_settings().
+    # Fetch variant IDs (e.g., ["BRCA1", "BRCA2", "TP53"]) and summaries, then
     # serialize the raw payload to deterministic JSON bytes and compute_sha256(payload).
-    # TODO: Use AuditLogger(settings.postgres_dsn) as a context manager:
+    # Use AuditLogger(settings.postgres_dsn) as a context manager:
     #   1. Check has_succeeded_run("clinvar", partition_date, checksum); skip if True.
     #   2. Build object_key via BronzeStorageClient.build_object_key(...) and call start_run(...).
     #   3. Upload raw bytes to BronzeStorageClient and call mark_succeeded(run_id, row_count);
     #      on exception, call mark_failed(run_id, str(exc)) and re-raise.
-    ...
+
+    source_name = "clinvar"
+
+    if partition_date is None:
+        partition_date = date.today()
+
+    settings = get_settings()
+
+    genes = ["BRCA1", "BRCA2", "TP53"]
+
+    variant_ids = fetch_variant_ids(genes)
+    variant_summaries = fetch_variant_summaries(variant_ids)
+
+    row_count = len(variant_summaries.get("result", {}).get("uids", []))
+
+    payload = json.dumps(variant_summaries, sort_keys=True).encode("utf-8")
+    sha256_checksum = compute_sha256(payload)
+
+    with AuditLogger(settings.postgres_dsn) as al:
+        if not al.has_succeeded_run(source_name, partition_date, sha256_checksum):
+            storage = BronzeStorageClient(settings)
+            object_key = storage.build_object_key(
+                source_name=source_name, partition_date=partition_date, filename="variants.json"
+            )
+            run_id = al.start_run(
+                source_name=source_name,
+                partition_date=partition_date,
+                object_key=object_key,
+                sha256_checksum=sha256_checksum,
+            )
+
+            try:
+                storage.upload_bytes(object_key, payload, content_type="application/json")
+                al.mark_succeeded(run_id=run_id, row_count=row_count)
+                print("Upload Success!")
+            except Exception as exc:
+                al.mark_failed(run_id=run_id, error_message=str(exc))
+                print("Upload Failed")
+                raise
 
 
 @retry(
