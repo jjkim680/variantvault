@@ -59,6 +59,7 @@ def fetch_variant_summaries(variant_ids: list[str]) -> dict[str, Any]:
     # Batch variant_ids (e.g., <=200 IDs per request) and query NCBI esummary.fcgi
     # (db="clinvar", retmode="json") passing email, optional api_key, and rate-limit sleep.
     # Retry transient errors with tenacity and merge/return the raw JSON summary payload.
+    
     settings = get_settings()
 
     if len(variant_ids) == 0:
