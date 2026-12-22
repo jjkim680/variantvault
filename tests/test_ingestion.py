@@ -9,7 +9,7 @@ import pytest
 
 from variantvault.audit import compute_sha256
 from variantvault.config import Settings
-from variantvault.ingestion import clinvar
+from variantvault.ingestion import clinvar, pubmed
 from variantvault.storage import BronzeStorageClient
 
 # ---------------------------------------------------------------------------
@@ -38,6 +38,15 @@ def sample_esearch_responses() -> dict[str, dict[str, Any]]:
     return {
         "BRCA1[gene]": {"esearchresult": {"idlist": ["101", "102"]}},
         "TP53[gene]": {"esearchresult": {"idlist": ["102", "103"]}},
+    }
+
+
+@pytest.fixture
+def sample_pubmed_esearch_responses() -> dict[str, dict[str, Any]]:
+    """Fake esearch payloads keyed by gene query term (includes an overlapping ID)."""
+    return {
+        "BRCA1": {"esearchresult": {"idlist": ["101", "102"]}},
+        "TP53": {"esearchresult": {"idlist": ["102", "103"]}},
     }
 
 
@@ -283,3 +292,48 @@ def test_run_clinvar_ingestion_uploads_and_marks_failed_on_error(
 
     assert failing_audit.succeeded_runs == []
     assert failing_audit.failed_runs == [(1, "Simulated S3 upload failure")]
+
+
+def test_fetch_pubmed_ids_deduplicates_and_raises_on_api_error(
+    monkeypatch: pytest.MonkeyPatch,
+    test_settings: Settings,
+    sample_pubmed_esearch_responses: dict[str, dict[str, Any]],
+) -> None:
+    monkeypatch.setattr(pubmed, "get_settings", lambda: test_settings)
+    monkeypatch.setattr(pubmed.time, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        pubmed,
+        "_get_json",
+        lambda url, params: sample_pubmed_esearch_responses[params["term"]],
+    )
+
+    assert pubmed.fetch_pubmed_ids(["BRCA1", "TP53"]) == ["101", "102", "103"]
+
+    monkeypatch.setattr(
+        pubmed,
+        "_get_json",
+        lambda url, params: {"esearchresult": {"ERROR": "bad query"}},
+    )
+    with pytest.raises(RuntimeError, match="bad query"):
+        pubmed.fetch_pubmed_ids(["BRCA1"])
+
+
+def test_fetch_pubmed_summaries_merges_batches_and_handles_empty(
+    monkeypatch: pytest.MonkeyPatch,
+    test_settings: Settings,
+    sample_esummary_batches: list[dict[str, Any]],
+) -> None:
+    monkeypatch.setattr(pubmed, "get_settings", lambda: test_settings)
+    assert pubmed.fetch_pubmed_summaries([]) == {}
+
+    monkeypatch.setattr(pubmed.time, "sleep", lambda _: None)
+    batches = iter(sample_esummary_batches)
+    monkeypatch.setattr(pubmed, "_get_json", lambda url, params: next(batches))
+
+    data = pubmed.fetch_pubmed_summaries([str(i) for i in range(201)])
+    assert data["result"] == {
+        "uids": ["101", "102", "103"],
+        "101": {"uid": "101", "title": "BRCA1 variant 1"},
+        "102": {"uid": "102", "title": "BRCA1/TP53 shared variant"},
+        "103": {"uid": "103", "title": "TP53 variant 3"},
+    }
