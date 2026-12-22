@@ -9,7 +9,7 @@ import pytest
 
 from variantvault.audit import compute_sha256
 from variantvault.config import Settings
-from variantvault.ingestion import clinvar, pubmed
+from variantvault.ingestion import clinvar, ncbi, pubmed
 from variantvault.storage import BronzeStorageClient
 
 # ---------------------------------------------------------------------------
@@ -147,11 +147,6 @@ class FakeAuditLogger:
         self.failed_runs.append((run_id, error_message))
 
 
-# ---------------------------------------------------------------------------
-# Scaffolded unit tests
-# ---------------------------------------------------------------------------
-
-
 def test_compute_sha256_is_deterministic() -> None:
     # Assert compute_sha256 returns the same 64-char hex digest for identical bytes
     # and a different digest when payload changes by 1 byte.
@@ -179,23 +174,24 @@ def test_fetch_variant_ids_deduplicates_and_raises_on_api_error(
     test_settings: Settings,
     sample_esearch_responses: dict[str, dict[str, Any]],
 ) -> None:
-    # Monkeypatch clinvar.get_settings -> test_settings, time.sleep -> no-op,
-    # and clinvar._get_json to return sample_esearch_responses[params["term"]].
+    # Monkeypatch ncbi.get_settings -> test_settings, time.sleep -> no-op,
+    # and ncbi._get_json to return sample_esearch_responses[params["term"]].
     # Assert fetch_variant_ids(["BRCA1", "TP53"]) returns ["101", "102", "103"].
     # Also test that an {"esearchresult": {"ERROR": "bad query"}} response raises RuntimeError.
 
-    monkeypatch.setattr(clinvar, "get_settings", lambda: test_settings)
-    monkeypatch.setattr(clinvar.time, "sleep", lambda _: None)
-    monkeypatch.setattr(
-        clinvar,
-        "_get_json",
-        lambda url, params: sample_esearch_responses[params["term"]],
-    )
+    monkeypatch.setattr(ncbi, "get_settings", lambda: test_settings)
+    monkeypatch.setattr(ncbi.time, "sleep", lambda _: None)
+
+    def fake_get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
+        assert params["db"] == "clinvar"
+        return sample_esearch_responses[params["term"]]
+
+    monkeypatch.setattr(ncbi, "_get_json", fake_get_json)
 
     assert clinvar.fetch_variant_ids(["BRCA1", "TP53"]) == ["101", "102", "103"]
 
     monkeypatch.setattr(
-        clinvar,
+        ncbi,
         "_get_json",
         lambda url, params: {"esearchresult": {"ERROR": "bad query"}},
     )
@@ -209,16 +205,21 @@ def test_fetch_variant_summaries_merges_batches_and_handles_empty(
     sample_esummary_batches: list[dict[str, Any]],
 ) -> None:
     # Assert fetch_variant_summaries([]) returns {}.
-    # Monkeypatch clinvar.get_settings, time.sleep, and clinvar._get_json (returning
+    # Monkeypatch ncbi.get_settings, time.sleep, and ncbi._get_json (returning
     # sample_esummary_batches across calls or forcing >1 batch) and verify merged "uids"
     # and per-UID entries are all present in the returned dict.
 
-    monkeypatch.setattr(clinvar, "get_settings", lambda: test_settings)
+    monkeypatch.setattr(ncbi, "get_settings", lambda: test_settings)
     assert clinvar.fetch_variant_summaries([]) == {}
 
-    monkeypatch.setattr(clinvar.time, "sleep", lambda _: None)
+    monkeypatch.setattr(ncbi.time, "sleep", lambda _: None)
     batches = iter(sample_esummary_batches)
-    monkeypatch.setattr(clinvar, "_get_json", lambda url, params: next(batches))
+
+    def fake_get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
+        assert params["db"] == "clinvar"
+        return next(batches)
+
+    monkeypatch.setattr(ncbi, "_get_json", fake_get_json)
 
     data = clinvar.fetch_variant_summaries([str(i) for i in range(201)])
     assert data["result"] == {
@@ -227,6 +228,7 @@ def test_fetch_variant_summaries_merges_batches_and_handles_empty(
         "102": {"uid": "102", "title": "BRCA1/TP53 shared variant"},
         "103": {"uid": "103", "title": "TP53 variant 3"},
     }
+    assert data["header"] == {"type": "esummary", "version": "0.3"}
 
 
 def test_run_clinvar_ingestion_skips_when_already_succeeded(
@@ -241,15 +243,15 @@ def test_run_clinvar_ingestion_skips_when_already_succeeded(
     fake_storage = FakeBronzeStorageClient(test_settings)
     fake_audit = FakeAuditLogger(test_settings.postgres_dsn, already_succeeded=True)
 
-    monkeypatch.setattr(clinvar, "get_settings", lambda: test_settings)
+    monkeypatch.setattr(ncbi, "get_settings", lambda: test_settings)
     monkeypatch.setattr(clinvar, "fetch_variant_ids", lambda genes: ["101", "102"])
     monkeypatch.setattr(
         clinvar,
         "fetch_variant_summaries",
         lambda ids: {"header": {}, "result": {"uids": ["101", "102"]}},
     )
-    monkeypatch.setattr(clinvar, "BronzeStorageClient", lambda settings: fake_storage)
-    monkeypatch.setattr(clinvar, "AuditLogger", lambda dsn: fake_audit)
+    monkeypatch.setattr(ncbi, "BronzeStorageClient", lambda settings: fake_storage)
+    monkeypatch.setattr(ncbi, "AuditLogger", lambda dsn: fake_audit)
 
     clinvar.run_clinvar_ingestion(date(2026, 12, 16))
 
@@ -264,15 +266,15 @@ def test_run_clinvar_ingestion_uploads_and_marks_failed_on_error(
     sample_summary = {"header": {}, "result": {"uids": ["101", "102"]}}
     run_date = date(2026, 12, 16)
 
-    monkeypatch.setattr(clinvar, "get_settings", lambda: test_settings)
+    monkeypatch.setattr(ncbi, "get_settings", lambda: test_settings)
     monkeypatch.setattr(clinvar, "fetch_variant_ids", lambda genes: ["101", "102"])
     monkeypatch.setattr(clinvar, "fetch_variant_summaries", lambda ids: sample_summary)
 
     # 1. Happy path: uploads Bronze JSON and marks the audit run succeeded.
     fake_storage = FakeBronzeStorageClient(test_settings)
     fake_audit = FakeAuditLogger(test_settings.postgres_dsn, already_succeeded=False)
-    monkeypatch.setattr(clinvar, "BronzeStorageClient", lambda settings: fake_storage)
-    monkeypatch.setattr(clinvar, "AuditLogger", lambda dsn: fake_audit)
+    monkeypatch.setattr(ncbi, "BronzeStorageClient", lambda settings: fake_storage)
+    monkeypatch.setattr(ncbi, "AuditLogger", lambda dsn: fake_audit)
 
     clinvar.run_clinvar_ingestion(run_date)
 
@@ -284,8 +286,8 @@ def test_run_clinvar_ingestion_uploads_and_marks_failed_on_error(
     # 2. Failure path: upload error propagates and marks the audit run failed.
     failing_storage = FakeBronzeStorageClient(test_settings, should_fail=True)
     failing_audit = FakeAuditLogger(test_settings.postgres_dsn, already_succeeded=False)
-    monkeypatch.setattr(clinvar, "BronzeStorageClient", lambda settings: failing_storage)
-    monkeypatch.setattr(clinvar, "AuditLogger", lambda dsn: failing_audit)
+    monkeypatch.setattr(ncbi, "BronzeStorageClient", lambda settings: failing_storage)
+    monkeypatch.setattr(ncbi, "AuditLogger", lambda dsn: failing_audit)
 
     with pytest.raises(RuntimeError, match="Simulated S3 upload failure"):
         clinvar.run_clinvar_ingestion(run_date)
@@ -299,18 +301,19 @@ def test_fetch_pubmed_ids_deduplicates_and_raises_on_api_error(
     test_settings: Settings,
     sample_pubmed_esearch_responses: dict[str, dict[str, Any]],
 ) -> None:
-    monkeypatch.setattr(pubmed, "get_settings", lambda: test_settings)
-    monkeypatch.setattr(pubmed.time, "sleep", lambda _: None)
-    monkeypatch.setattr(
-        pubmed,
-        "_get_json",
-        lambda url, params: sample_pubmed_esearch_responses[params["term"]],
-    )
+    monkeypatch.setattr(ncbi, "get_settings", lambda: test_settings)
+    monkeypatch.setattr(ncbi.time, "sleep", lambda _: None)
+
+    def fake_get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
+        assert params["db"] == "pubmed"
+        return sample_pubmed_esearch_responses[params["term"]]
+
+    monkeypatch.setattr(ncbi, "_get_json", fake_get_json)
 
     assert pubmed.fetch_pubmed_ids(["BRCA1", "TP53"]) == ["101", "102", "103"]
 
     monkeypatch.setattr(
-        pubmed,
+        ncbi,
         "_get_json",
         lambda url, params: {"esearchresult": {"ERROR": "bad query"}},
     )
@@ -323,12 +326,17 @@ def test_fetch_pubmed_summaries_merges_batches_and_handles_empty(
     test_settings: Settings,
     sample_esummary_batches: list[dict[str, Any]],
 ) -> None:
-    monkeypatch.setattr(pubmed, "get_settings", lambda: test_settings)
+    monkeypatch.setattr(ncbi, "get_settings", lambda: test_settings)
     assert pubmed.fetch_pubmed_summaries([]) == {}
 
-    monkeypatch.setattr(pubmed.time, "sleep", lambda _: None)
+    monkeypatch.setattr(ncbi.time, "sleep", lambda _: None)
     batches = iter(sample_esummary_batches)
-    monkeypatch.setattr(pubmed, "_get_json", lambda url, params: next(batches))
+
+    def fake_get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
+        assert params["db"] == "pubmed"
+        return next(batches)
+
+    monkeypatch.setattr(ncbi, "_get_json", fake_get_json)
 
     data = pubmed.fetch_pubmed_summaries([str(i) for i in range(201)])
     assert data["result"] == {
@@ -337,3 +345,41 @@ def test_fetch_pubmed_summaries_merges_batches_and_handles_empty(
         "102": {"uid": "102", "title": "BRCA1/TP53 shared variant"},
         "103": {"uid": "103", "title": "TP53 variant 3"},
     }
+    assert data["header"] == {"type": "esummary", "version": "0.3"}
+
+
+def test_run_pubmed_ingestion_uploads_and_marks_failed_on_error(
+    monkeypatch: pytest.MonkeyPatch,
+    test_settings: Settings,
+) -> None:
+    sample_summary = {"header": {}, "result": {"uids": ["101", "102"]}}
+    run_date = date(2026, 12, 16)
+
+    monkeypatch.setattr(ncbi, "get_settings", lambda: test_settings)
+    monkeypatch.setattr(pubmed, "fetch_pubmed_ids", lambda queries: ["101", "102"])
+    monkeypatch.setattr(pubmed, "fetch_pubmed_summaries", lambda ids: sample_summary)
+
+    # 1. Happy path: uploads Bronze JSON and marks the audit run succeeded.
+    fake_storage = FakeBronzeStorageClient(test_settings)
+    fake_audit = FakeAuditLogger(test_settings.postgres_dsn, already_succeeded=False)
+    monkeypatch.setattr(ncbi, "BronzeStorageClient", lambda settings: fake_storage)
+    monkeypatch.setattr(ncbi, "AuditLogger", lambda dsn: fake_audit)
+
+    pubmed.run_pubmed_ingestion(run_date)
+
+    expected_key = "pubmed/dt=2026-12-16/articles.json"
+    assert expected_key in fake_storage.uploaded
+    assert fake_audit.succeeded_runs == [(1, 2)]
+    assert fake_audit.failed_runs == []
+
+    # 2. Failure path: upload error propagates and marks the audit run failed.
+    failing_storage = FakeBronzeStorageClient(test_settings, should_fail=True)
+    failing_audit = FakeAuditLogger(test_settings.postgres_dsn, already_succeeded=False)
+    monkeypatch.setattr(ncbi, "BronzeStorageClient", lambda settings: failing_storage)
+    monkeypatch.setattr(ncbi, "AuditLogger", lambda dsn: failing_audit)
+
+    with pytest.raises(RuntimeError, match="Simulated S3 upload failure"):
+        pubmed.run_pubmed_ingestion(run_date)
+
+    assert failing_audit.succeeded_runs == []
+    assert failing_audit.failed_runs == [(1, "Simulated S3 upload failure")]
