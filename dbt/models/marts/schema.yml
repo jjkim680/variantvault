@@ -1,0 +1,35 @@
+version: 2
+
+models:
+  - name: dim_genes
+    description: "Unique genes referenced by ingested ClinVar variants."
+    columns:
+      - name: gene_id
+        description: "NCBI Gene ID."
+        # TODO: Add data_tests: [unique, not_null]
+      - name: gene_symbol
+        description: "HGNC gene symbol from ClinVar."
+        # TODO: Add data_tests: [not_null]
+
+  - name: dim_diseases
+    description: "Unique clinical traits/conditions from ClinVar germline classifications."
+    columns:
+      - name: disease_id
+        description: "MedGen ID when available, else md5(disease_name)."
+        # TODO: Add data_tests: [unique, not_null]
+      - name: disease_name
+        description: "ClinVar trait name."
+        # TODO: Add data_tests: [not_null]
+
+  - name: fact_variant_annotations
+    description: "ClinVar variant annotation facts (1 row per variant uid)."
+    columns:
+      - name: uid
+        description: "ClinVar variant UID."
+        # TODO: Add data_tests: [unique, not_null]
+      - name: gene_id
+        description: "Foreign key to dim_genes.gene_id."
+        # TODO: Add relationships data_test pointing to ref('dim_genes'), field: gene_id
+      - name: disease_id
+        description: "Foreign key to dim_diseases.disease_id."
+        # TODO: Add relationships data_test pointing to ref('dim_diseases'), field: disease_id
