@@ -9,5 +9,5 @@ SELECT
     variant_type,
     cdna_change
 FROM {{ ref('stg_clinvar_variants') }} 
-JOIN {{ ref('dim_diseases') }} AS d
+LEFT JOIN {{ ref('dim_diseases') }} AS d
 ON trait_set_json -> 0 ->> 'trait_name' = d.disease_name

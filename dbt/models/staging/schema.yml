@@ -1,0 +1,24 @@
+version: 2
+
+models:
+  - name: stg_clinvar_variants
+    description: "Deduplicated ClinVar variant summaries (1 row per variant uid)."
+    columns:
+      - name: uid
+        description: "ClinVar variant UID."
+        data_tests:
+          - unique
+          - not_null
+      - name: accession
+        description: "ClinVar VCV accession."
+        data_tests:
+          - not_null
+
+  - name: stg_pubmed_articles
+    description: "Deduplicated PubMed article metadata (1 row per PMID uid)."
+    columns:
+      - name: uid
+        description: "PubMed article UID (PMID)."
+        data_tests:
+          - unique
+          - not_null
