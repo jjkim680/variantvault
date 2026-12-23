@@ -15,6 +15,9 @@ dependencies = [
     "requests>=2.31.0,<3.0.0",
     "tenacity>=8.2.0,<10.0.0",
     "dbt-postgres>=1.10.0,<2.0.0",
+    "dagster",
+    "dagster-webserver",
+    "dagster-dbt",
 ]
 
 [project.optional-dependencies]
