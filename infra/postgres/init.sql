@@ -16,3 +16,21 @@ CREATE TABLE IF NOT EXISTS meta.ingestion_runs (
     error_message   TEXT,
     UNIQUE (source_name, partition_date, sha256_checksum)
 );
+
+CREATE TABLE IF NOT EXISTS raw.clinvar_variants (
+    uid             TEXT NOT NULL,
+    partition_date  DATE NOT NULL,              -- e.g., '2026-12-14'
+    object_key      TEXT NOT NULL,              
+    payload         JSONB NOT NULL,
+    loaded_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (uid, partition_date)
+);
+
+CREATE TABLE IF NOT EXISTS raw.pubmed_articles (
+    uid             TEXT NOT NULL,
+    partition_date  DATE NOT NULL,              -- e.g., '2026-12-14'
+    object_key      TEXT NOT NULL,              
+    payload         JSONB NOT NULL,
+    loaded_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (uid, partition_date)
+);
