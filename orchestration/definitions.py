@@ -1,13 +1,14 @@
 """Dagster Definitions entry point for VariantVault."""
 
 from dagster import Definitions, load_assets_from_modules
-from orchestration.assets import ingestion
+from dagster_dbt import DbtCliResource
+
+from orchestration.assets import dbt, ingestion
 
 defs = Definitions(
-    # TODO: Register ClinVar, PubMed, load_raw, and dbt assets here.
-    assets=load_assets_from_modules([ingestion]),
-    # TODO: Register daily schedule(s) here.
+    assets=load_assets_from_modules([ingestion, dbt]),
     schedules=[],
-    # TODO: Register DbtCliResource here once dbt assets are wired up.
-    resources={},
+    resources={
+        "dbt": DbtCliResource(project_dir=dbt.variantvault_dbt_project),
+    },
 )
