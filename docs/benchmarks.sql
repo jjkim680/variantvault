@@ -16,23 +16,46 @@ SELECT
     ) AS rn
 FROM counted_variants 
 JOIN gold.dim_genes AS g
-ON counted_variants.gene_id = g.gene_id
+    ON counted_variants.gene_id = g.gene_id
 ORDER BY rn ASC;
 
+
 EXPLAIN (ANALYZE, BUFFERS)
+WITH variant_counts AS (
+    SELECT 
+        gene_id,
+        COUNT(*) FILTER (
+            WHERE clinical_significance ILIKE '%uncertain%'
+        ) AS uncertain_variant_count
+    FROM gold.fact_variant_annotations
+    GROUP BY gene_id
+), 
+
+pubmed_counts AS (
+    SELECT 
+        g.gene_id, 
+        COUNT(p.uid) AS pubmed_article_mentions
+    FROM gold.dim_genes AS g
+    LEFT JOIN silver.stg_pubmed_articles AS p
+        ON p.title ILIKE '%' || g.gene_symbol || '%'
+    GROUP BY g.gene_id
+)
+
 SELECT
     g.gene_symbol,
-    COUNT(DISTINCT f.uid) FILTER (
-        WHERE f.clinical_significance ILIKE '%uncertain%'
+    COALESCE(
+        v.uncertain_variant_count, 0
     ) AS uncertain_variant_count,
-    COUNT(DISTINCT p.uid) AS pubmed_article_mentions
+    COALESCE(
+        p.pubmed_article_mentions, 0
+    ) AS pubmed_article_mentions
 FROM gold.dim_genes AS g
-LEFT JOIN gold.fact_variant_annotations AS f 
-ON f.gene_id = g.gene_id
-LEFT JOIN silver.stg_pubmed_articles AS p 
-ON p.title ILIKE '%' || g.gene_symbol || '%'
-GROUP BY g.gene_id, g.gene_symbol
+LEFT JOIN variant_counts AS v 
+    ON v.gene_id = g.gene_id
+LEFT JOIN pubmed_counts AS p 
+    ON p.gene_id = g.gene_id
 ORDER BY uncertain_variant_count DESC, pubmed_article_mentions DESC;
+
 
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT
@@ -40,6 +63,7 @@ SELECT
     f.review_status,
     COUNT(*) AS variant_counts
 FROM gold.fact_variant_annotations AS f
-LEFT JOIN gold.dim_diseases d ON f.disease_id = d.disease_id
+LEFT JOIN gold.dim_diseases d 
+    ON f.disease_id = d.disease_id
 GROUP BY 1, 2
 ORDER BY variant_counts DESC;
