@@ -22,3 +22,7 @@ models:
     marts:
       +materialized: table
       +schema: gold
+      fact_variant_annotations:
+        +post-hook:
+            - "CREATE INDEX IF NOT EXISTS idx_{{ this.name }}_gene_id ON {{ this }} (gene_id)"
+            - "CREATE INDEX IF NOT EXISTS idx_{{ this.name }}_disease_id ON {{ this }} (disease_id)"
