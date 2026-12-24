@@ -1,17 +1,42 @@
-from dagster import AssetKey, AssetSpec, MaterializeResult, asset, multi_asset
+from datetime import date
+
+from dagster import (
+    AssetExecutionContext,
+    AssetKey,
+    AssetSpec,
+    Backoff,
+    DailyPartitionsDefinition,
+    MaterializeResult,
+    RetryPolicy,
+    asset,
+    multi_asset,
+)
+
 import variantvault.ingestion.clinvar as clinvar
 import variantvault.ingestion.pubmed as pubmed
 import variantvault.load_raw as load_raw
 
+ncbi_retry_policy = RetryPolicy(
+    max_retries=3,
+    delay=30,
+    backoff=Backoff.EXPONENTIAL,
+)
 
-@asset
-def clinvar_bronze() -> None:
-    clinvar.run_clinvar_ingestion()
+daily_partitions = DailyPartitionsDefinition(start_date="2026-12-14")
 
 
-@asset
-def pubmed_bronze() -> None:
-    pubmed.run_pubmed_ingestion()
+@asset(partitions_def=daily_partitions, retry_policy=ncbi_retry_policy)
+def clinvar_bronze(context: AssetExecutionContext) -> None:
+    partition_date = date.fromisoformat(context.partition_key)
+    context.log.info(f"Ingesting ClinVar for {partition_date}")
+    clinvar.run_clinvar_ingestion(partition_date=partition_date)
+
+
+@asset(partitions_def=daily_partitions, retry_policy=ncbi_retry_policy)
+def pubmed_bronze(context: AssetExecutionContext) -> None:
+    partition_date = date.fromisoformat(context.partition_key)
+    context.log.info(f"Ingesting PubMed for {partition_date}")
+    pubmed.run_pubmed_ingestion(partition_date=partition_date)
 
 
 @multi_asset(
