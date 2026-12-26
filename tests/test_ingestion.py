@@ -243,8 +243,9 @@ def test_run_clinvar_ingestion_skips_when_already_succeeded(
     fake_storage = FakeBronzeStorageClient(test_settings)
     fake_audit = FakeAuditLogger(test_settings.postgres_dsn, already_succeeded=True)
 
+    monkeypatch.setattr(clinvar, "get_settings", lambda: test_settings)
     monkeypatch.setattr(ncbi, "get_settings", lambda: test_settings)
-    monkeypatch.setattr(clinvar, "fetch_variant_ids", lambda genes: ["101", "102"])
+    monkeypatch.setattr(clinvar, "fetch_variant_ids", lambda genes, retmax=50: ["101", "102"])
     monkeypatch.setattr(
         clinvar,
         "fetch_variant_summaries",
@@ -266,8 +267,9 @@ def test_run_clinvar_ingestion_uploads_and_marks_failed_on_error(
     sample_summary = {"header": {}, "result": {"uids": ["101", "102"]}}
     run_date = date(2026, 12, 16)
 
+    monkeypatch.setattr(clinvar, "get_settings", lambda: test_settings)
     monkeypatch.setattr(ncbi, "get_settings", lambda: test_settings)
-    monkeypatch.setattr(clinvar, "fetch_variant_ids", lambda genes: ["101", "102"])
+    monkeypatch.setattr(clinvar, "fetch_variant_ids", lambda genes, retmax=50: ["101", "102"])
     monkeypatch.setattr(clinvar, "fetch_variant_summaries", lambda ids: sample_summary)
 
     # 1. Happy path: uploads Bronze JSON and marks the audit run succeeded.
@@ -355,8 +357,9 @@ def test_run_pubmed_ingestion_uploads_and_marks_failed_on_error(
     sample_summary = {"header": {}, "result": {"uids": ["101", "102"]}}
     run_date = date(2026, 12, 16)
 
+    monkeypatch.setattr(pubmed, "get_settings", lambda: test_settings)
     monkeypatch.setattr(ncbi, "get_settings", lambda: test_settings)
-    monkeypatch.setattr(pubmed, "fetch_pubmed_ids", lambda queries: ["101", "102"])
+    monkeypatch.setattr(pubmed, "fetch_pubmed_ids", lambda queries, retmax=50: ["101", "102"])
     monkeypatch.setattr(pubmed, "fetch_pubmed_summaries", lambda ids: sample_summary)
 
     # 1. Happy path: uploads Bronze JSON and marks the audit run succeeded.

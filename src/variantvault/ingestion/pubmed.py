@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from variantvault.config import ONCOLOGY_GENES, get_settings
 from variantvault.ingestion import ncbi
 
 
@@ -36,9 +37,10 @@ def run_pubmed_ingestion(partition_date: date | None = None) -> None:
     #   3. Upload bytes to BronzeStorageClient and mark_succeeded(run_id, row_count);
     #      on exception, mark_failed(run_id, str(exc)) and re-raise.
 
-    genes = ["BRCA1[Title/Abstract]", "BRCA2[Title/Abstract]", "TP53[Title/Abstract]"]
+    settings = get_settings()
+    queries = [f"{gene}[Title/Abstract]" for gene in ONCOLOGY_GENES]
 
-    pubmed_ids = fetch_pubmed_ids(genes)
+    pubmed_ids = fetch_pubmed_ids(queries, retmax=settings.ncbi_retmax)
     pubmed_summaries = fetch_pubmed_summaries(pubmed_ids)
 
     ncbi.run_ncbi_ingestion(pubmed_summaries, "pubmed", "articles.json", partition_date)

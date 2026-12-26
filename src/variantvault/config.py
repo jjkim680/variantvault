@@ -7,6 +7,21 @@ from urllib.parse import quote_plus
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+ONCOLOGY_GENES: list[str] = [
+    "BRCA1",
+    "BRCA2",
+    "TP53",
+    "ATM",
+    "CHEK2",
+    "PALB2",
+    "PTEN",
+    "MLH1",
+    "MSH2",
+    "MSH6",
+    "PMS2",
+    "APC",
+]
+
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables and `.env`."""
@@ -34,6 +49,7 @@ class Settings(BaseSettings):
     # NCBI E-utilities
     ncbi_email: str
     ncbi_api_key: str | None = None
+    ncbi_retmax: int = 1000
 
     @property
     def postgres_dsn(self) -> str:

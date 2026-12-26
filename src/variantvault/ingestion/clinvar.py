@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from variantvault.config import ONCOLOGY_GENES, get_settings
 from variantvault.ingestion import ncbi
 
 
@@ -34,9 +35,8 @@ def run_clinvar_ingestion(partition_date: date | None = None) -> None:
     #   3. Upload raw bytes to BronzeStorageClient and call mark_succeeded(run_id, row_count);
     #      on exception, call mark_failed(run_id, str(exc)) and re-raise.
 
-    genes = ["BRCA1", "BRCA2", "TP53"]
-
-    variant_ids = fetch_variant_ids(genes)
+    settings = get_settings()
+    variant_ids = fetch_variant_ids(ONCOLOGY_GENES, retmax=settings.ncbi_retmax)
     variant_summaries = fetch_variant_summaries(variant_ids)
 
     ncbi.run_ncbi_ingestion(variant_summaries, "clinvar", "variants.json", partition_date)
