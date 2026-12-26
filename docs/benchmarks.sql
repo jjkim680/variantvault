@@ -31,13 +31,21 @@ WITH variant_counts AS (
     GROUP BY gene_id
 ), 
 
+pubmed_tokens AS (
+    SELECT DISTINCT
+        p.uid,
+        token
+    FROM silver.stg_pubmed_articles AS p
+    CROSS JOIN LATERAL regexp_split_to_table(UPPER(p.title), '[^A-Z0-9]+') AS token
+    WHERE token <> ''
+),
 pubmed_counts AS (
-    SELECT 
-        g.gene_id, 
-        COUNT(p.uid) AS pubmed_article_mentions
+    SELECT
+        g.gene_id,
+        COUNT(t.uid) AS pubmed_article_mentions
     FROM gold.dim_genes AS g
-    LEFT JOIN silver.stg_pubmed_articles AS p
-        ON p.title ILIKE '%' || g.gene_symbol || '%'
+    LEFT JOIN pubmed_tokens AS t
+        ON t.token = UPPER(g.gene_symbol)
     GROUP BY g.gene_id
 )
 

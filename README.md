@@ -64,20 +64,22 @@ Before uploading to Bronze, each extractor serializes the full API response dete
 ## Benchmarks & Data Quality
 
 ### Query Optimization (`EXPLAIN (ANALYZE, BUFFERS)`)
-Analytical queries live in [docs/benchmarks.sql](docs/benchmarks.sql) with full notes in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+Analytical queries live in [docs/benchmarks.sql](docs/benchmarks.sql) with full Phase 1 & Phase 2 notes in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
-I added B-tree indexes on `gold.fact_variant_annotations` foreign keys (`gene_id`, `disease_id`) via dbt `post-hook` in [dbt/dbt_project.yml](dbt/dbt_project.yml). On the current 152-row table (~4 cached 8 KB pages), PostgreSQL's planner rightly kept `Seq Scan` + `Hash Join` (`0.5 ms` → `0.68 ms`), since sequential reads beat index lookups at small scale.
+I added B-tree indexes on `gold.fact_variant_annotations` foreign keys (`gene_id`, `disease_id`) via dbt `post-hook` in [dbt/dbt_project.yml](dbt/dbt_project.yml). Even after scaling to a 12-gene oncology panel (**12,000 variants**, **7,759 genes**, **102 diseases**, **8,432 PubMed articles**), `fact_variant_annotations` is only ~256 cached pages (~2 MB), so PostgreSQL rightly kept `Seq Scan` + `Hash Join` for Queries 1 & 3 (`13.5 ms` and `8.4 ms`). *(I intentionally skipped indexing `clinical_significance` because leading-wildcard `ILIKE '%...%'` cannot use B-tree/Hash indexes and cardinality is low.)*
 
-However, `EXPLAIN (ANALYZE, BUFFERS)` exposed the **real bottleneck** in Query 2 (`76.0 ms`): joining `dim_genes` to `fact_variant_annotations` *before* matching PubMed titles with `ILIKE` caused a fan-out `Nested Loop Left Join` that evaluated and discarded `21,115` pairs. Rewriting Query 2 to **pre-aggregate both sides in CTEs before joining** delivered an **~11× speedup**:
+Profiling Query 2 uncovered **two progressive bottlenecks** as the dataset scaled:
+1. **Phase 1 (152 variants):** Pre-aggregating `variant_counts` and `pubmed_counts` in separate CTEs before joining cut Query 2 from **`76.0 ms` → `~7 ms` (~11× faster)** by dropping discarded `ILIKE` pairs from `21,115` to `1,006`.
+2. **Phase 2 (12,000 variants):** At 7,759 genes × 8,432 articles, the `ILIKE` `Nested Loop Left Join` exploded to **65.4M** comparisons (**`143.4 s`**). Replacing it with tokenized exact-word matching (`regexp_split_to_table`) enabled a **`Merge Left Join`**, cutting runtime to **`675 ms` (~212× faster)** and eliminating **5,905 false-positive substring matches** (e.g., `"ATM"` in `"treatment"`):
 
-| Metric (Query 2) | Before (fan-out join) | After (pre-aggregated CTEs) | Improvement |
+| Metric (Query 2 @ 12K variants) | Before (`ILIKE` Nested Loop) | After (Tokenized `Merge Left Join`) | Improvement |
 | --- | ---: | ---: | ---: |
-| Total execution time | `76.0 ms` | `~7 ms` | **~11× faster** |
-| Nested Loop Left Join | `68.6 ms` | `6.7 ms` | **~10× faster** |
-| Rows removed by `ILIKE` filter | `21,115` | `1,006` | **~21× fewer checks** |
-| Rows emitted by join | `1,836` | `41` | **~45× smaller** |
+| Total execution time | `143,350.4 ms` (2m 23s) | **`675.0 ms`** (0.67s) | **~212× faster** |
+| Join algorithm | `Nested Loop Left Join` | `Merge Left Join` (`=`) | Eliminated O(G × P) join |
+| Rows removed by join filter | `65,415,487` | **`0`** | **100% eliminated** |
+| Rows emitted by join | `15,986` | `10,081` | **5,905 false positives removed** |
 
-*(I intentionally skipped indexing `clinical_significance` because `ILIKE '%...%'` leading wildcards cannot use a standard B-tree or Hash index, and the column has low cardinality.)*
+Scaling to 12,000 variants also triggered `unique_dim_genes_gene_id` (17 duplicate `gene_id`s from `SELECT DISTINCT` across inconsistent `strand`/`chromosome` values). Updating [dbt/models/marts/dim_genes.sql](dbt/models/marts/dim_genes.sql) to deduplicate strictly by `gene_id` with `ROW_NUMBER()` fixed the grain bug cleanly.
 
 ### Data Quality & CI
 - **dbt schema tests (`staging/schema.yml` & `marts/schema.yml`):** `unique` and `not_null` on all primary keys (`uid`, `gene_id`, `disease_id`), plus `relationships` foreign-key tests from `gold.fact_variant_annotations` to `gold.dim_genes` and `gold.dim_diseases`.
